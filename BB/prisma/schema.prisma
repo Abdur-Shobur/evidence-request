@@ -1,0 +1,194 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+//--------------------
+// ENUMS
+//--------------------
+
+enum DocType {
+  certificate
+  license
+  permit
+  inspection
+  audit
+}
+
+enum EvidenceStatus {
+  active
+  expired
+  expiring_soon
+  pending
+}
+
+enum BuyerRequestStatus {
+  pending
+  fulfilled
+  overdue
+}
+
+enum PackStatus {
+  draft
+  exporting
+  completed
+  failed
+}
+
+//--------------------
+// MODELS
+//--------------------
+
+model Organization {
+  id        String     @id @default(uuid())
+  name      String
+  evidences Evidence[]
+
+  createdAt DateTime @default(now())
+}
+
+model User {
+  id               String            @id @default(uuid())
+  name             String
+  email            String            @unique
+  evidenceVersions EvidenceVersion[]
+  packEvidences    PackEvidence[]
+
+  createdAt DateTime @default(now())
+}
+
+model Buyer {
+  id             String                @id @default(uuid())
+  name           String
+  requests       BuyerRequest[]
+  evidenceAccess BuyerEvidenceAccess[]
+
+  createdAt DateTime @default(now())
+}
+
+model Factory {
+  id       String         @id @default(uuid())
+  name     String
+  requests BuyerRequest[]
+  packs    Pack[]
+
+  createdAt DateTime @default(now())
+}
+
+model Evidence {
+  id             String         @id @default(uuid())
+  docName        String
+  docType        DocType
+  status         EvidenceStatus
+  expiry         DateTime?
+  createdAt      DateTime       @default(now())
+  lastUpdated    DateTime       @updatedAt
+  metadata       Json
+  organizationId String
+
+  organization  Organization      @relation(fields: [organizationId], references: [id])
+  versions      EvidenceVersion[]
+  buyerRequests BuyerRequest[]
+  packLinks     PackEvidence[]
+
+  @@index([organizationId])
+  @@index([docType, status])
+}
+
+model EvidenceVersion {
+  id         String    @id @default(uuid())
+  evidenceId String
+  version    Int
+  uploadedAt DateTime  @default(now())
+  uploadedBy String
+  notes      String
+  fileSize   Int
+  fileUrl    String
+  expiry     DateTime?
+
+  evidence    Evidence              @relation(fields: [evidenceId], references: [id])
+  uploader    User                  @relation(fields: [uploadedBy], references: [id])
+  buyerAccess BuyerEvidenceAccess[]
+
+  @@unique([evidenceId, version])
+  @@index([evidenceId])
+}
+
+model BuyerRequest {
+  id                 String             @id @default(uuid())
+  buyerId            String
+  factoryId          String
+  docType            DocType
+  dueDate            DateTime
+  status             BuyerRequestStatus
+  requestedAt        DateTime           @default(now())
+  fulfilledAt        DateTime?
+  evidenceId         String?
+  fulfilledVersionId String? // Track specific version shared on fulfill
+
+  buyer    Buyer     @relation(fields: [buyerId], references: [id])
+  factory  Factory   @relation(fields: [factoryId], references: [id])
+  evidence Evidence? @relation(fields: [evidenceId], references: [id])
+
+  @@index([buyerId])
+  @@index([factoryId])
+  @@index([status])
+}
+
+model Pack {
+  id         String     @id @default(uuid())
+  name       String
+  factoryId  String
+  createdAt  DateTime   @default(now())
+  status     PackStatus
+  exportedAt DateTime?
+  exportUrl  String?
+
+  factory   Factory        @relation(fields: [factoryId], references: [id])
+  evidences PackEvidence[]
+
+  @@index([factoryId])
+  @@index([status])
+}
+
+model PackEvidence {
+  packId     String
+  evidenceId String
+  addedAt    DateTime @default(now())
+  addedBy    String
+
+  pack     Pack     @relation(fields: [packId], references: [id])
+  evidence Evidence @relation(fields: [evidenceId], references: [id])
+  user     User     @relation(fields: [addedBy], references: [id])
+
+  @@id([packId, evidenceId])
+  @@index([evidenceId])
+}
+
+// Part C: Track which evidence versions are explicitly shared with buyers
+// via fulfill or pack inclusion - enables access control
+model BuyerEvidenceAccess {
+  id                String          @id @default(uuid())
+  buyerId           String
+  evidenceVersionId String
+  grantedAt         DateTime        @default(now())
+  grantedVia        AccessGrantType
+  sourceRequestId   String? // If granted via fulfill
+  sourcePackId      String? // If granted via pack
+
+  buyer           Buyer           @relation(fields: [buyerId], references: [id])
+  evidenceVersion EvidenceVersion @relation(fields: [evidenceVersionId], references: [id])
+
+  @@unique([buyerId, evidenceVersionId])
+  @@index([buyerId])
+  @@index([evidenceVersionId])
+}
+
+enum AccessGrantType {
+  fulfill
+  pack
+}
